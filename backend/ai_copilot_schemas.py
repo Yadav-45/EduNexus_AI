@@ -34,5 +34,6 @@ class CopilotResponse(BaseModel):
     role: str
     answer: str
     source: str
+    engine: str = "rules_fallback"
     context: dict[str, Any]
     suggestions: list[str] = []

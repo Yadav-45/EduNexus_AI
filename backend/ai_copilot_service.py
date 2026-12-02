@@ -1,3 +1,7 @@
+import json
+import os
+
+import requests
 from sqlalchemy.orm import Session
 
 from models.admission import Admission
@@ -280,6 +284,63 @@ def build_copilot_context(
     return context
 
 
+
+def generate_llm_answer(question: str, role: str, context: dict) -> str | None:
+    """
+    Optional OpenAI-compatible chat completion provider.
+    Configure EDUNEXUS_LLM_BASE_URL, EDUNEXUS_LLM_API_KEY and
+    EDUNEXUS_LLM_MODEL in the backend environment. No provider is called
+    unless all three settings are present.
+    """
+    base_url = os.getenv("EDUNEXUS_LLM_BASE_URL", "").strip().rstrip("/")
+    api_key = os.getenv("EDUNEXUS_LLM_API_KEY", "").strip()
+    model = os.getenv("EDUNEXUS_LLM_MODEL", "").strip()
+
+    if not (base_url and api_key and model):
+        return None
+
+    safe_context = dict(context)
+    safe_context.pop("user_id", None)
+    system_prompt = (
+        "You are EduNexus AI Copilot, a careful assistant for a school. "
+        "The signed-in user's role is " + role + ". "
+        "Use only the supplied school context for factual school-data claims. "
+        "If the context does not contain the requested information, say so "
+        "clearly and do not invent names, figures, events, or records. "
+        "Respect the user's role and do not reveal information beyond the "
+        "provided context. You are read-only: never claim to have changed "
+        "school records. Keep answers clear, practical, and concise. "
+        "School context JSON: " + json.dumps(safe_context, ensure_ascii=False)
+    )
+
+    try:
+        response = requests.post(
+            base_url + "/chat/completions",
+            headers={
+                "Authorization": "Bearer " + api_key,
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": question},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 600,
+            },
+            timeout=(5, 25),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        answer = payload["choices"][0]["message"]["content"]
+        if isinstance(answer, str) and answer.strip():
+            return answer.strip()
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+    return None
+
 def generate_copilot_response(
     db: Session,
     user: User,
@@ -292,6 +353,23 @@ def generate_copilot_response(
         db=db,
         user=user,
     )
+
+    llm_answer = generate_llm_answer(
+        question=question,
+        role=role,
+        context=context,
+    )
+    if llm_answer:
+        return {
+            "success": True,
+            "question": question,
+            "role": role,
+            "answer": llm_answer,
+            "source": "EduNexus AI Copilot · Connected language model",
+            "engine": "llm",
+            "context": context,
+            "suggestions": get_suggestions(role),
+        }
 
     if role == "OWNER":
         metrics = context.get("school_metrics", {})
@@ -391,7 +469,8 @@ def generate_copilot_response(
         "question": question,
         "role": role,
         "answer": answer,
-        "source": "EduNexus AI Copilot Intelligence Layer",
+        "source": "EduNexus AI Copilot · Rules fallback (language model not configured or unavailable)",
+        "engine": "rules_fallback",
         "context": context,
         "suggestions": get_suggestions(role),
     }

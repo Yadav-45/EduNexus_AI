@@ -67,6 +67,7 @@ export default function Sidebar() {
         { to: "/assignments", label: "Assignments", icon: FileCheck2 },
         { to: "/academic/exams", label: "Examinations", icon: Award },
         { to: "/ai-tutor", label: "AI Neural Tutor", icon: Bot },
+        { to: "/ai-copilot", label: "AI Copilot", icon: Sparkles },
       ],
     },
     {

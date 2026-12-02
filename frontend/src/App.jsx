@@ -31,6 +31,7 @@ import Learning from "./pages/Learning";
 import Assignments from "./pages/Assignments";
 
 import AITutor from "./pages/AITutor";
+import AICopilot from "./pages/AICopilot";
 
 import Profile from "./pages/Profile";
 import Accounting from "./pages/Accounting";
@@ -294,6 +295,15 @@ function App() {
           element={
             <ProtectedRoute>
               <AITutor />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/ai-copilot"
+          element={
+            <ProtectedRoute>
+              <AICopilot />
             </ProtectedRoute>
           }
         />
