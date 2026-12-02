@@ -1,55 +1,52 @@
-import os
 import logging
+import os
+
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+# Environment variables must be supplied by the deployment environment.
+# Never fall back to a local SQLite database or a hard-coded password in production.
 load_dotenv()
+
 logger = logging.getLogger("edunexus.database")
 
-raw_db_url = os.getenv("DATABASE_URL")
 
-if raw_db_url:
-    # Fix Render/Heroku legacy postgres:// protocol
-    if raw_db_url.startswith("postgres://"):
-        raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
-    DATABASE_URL = raw_db_url
-else:
-    DB_USER = os.getenv("DB_USER", "postgres")
-    DB_PASSWORD = os.getenv("DB_PASSWORD", "Aayush45")
-    DB_HOST = os.getenv("DB_HOST", "localhost")
-    DB_PORT = os.getenv("DB_PORT", "5432")
-    DB_NAME = os.getenv("DB_NAME", "edunexus")
+def _database_url():
+    raw_url = os.getenv("DATABASE_URL")
+    if raw_url:
+        if raw_url.startswith("postgres://"):
+            raw_url = raw_url.replace("postgres://", "postgresql://", 1)
+        return raw_url
 
-    DATABASE_URL = URL.create(
+    required = ("DB_USER", "DB_PASSWORD", "DB_HOST", "DB_NAME")
+    missing = [key for key in required if not os.getenv(key)]
+    if missing:
+        raise RuntimeError(
+            "Database configuration is incomplete. Set DATABASE_URL or: "
+            + ", ".join(required)
+        )
+
+    return URL.create(
         drivername="postgresql+psycopg2",
-        username=DB_USER,
-        password=DB_PASSWORD,
-        host=DB_HOST,
-        port=int(DB_PORT),
-        database=DB_NAME,
+        username=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        host=os.environ["DB_HOST"],
+        port=int(os.getenv("DB_PORT", "5432")),
+        database=os.environ["DB_NAME"],
     )
 
-# Robust engine initialization with automatic failover
-try:
-    engine = create_engine(
-        DATABASE_URL,
-        pool_pre_ping=True,
-        pool_recycle=300,
-        pool_size=10,
-        max_overflow=20,
-    )
-    with engine.connect() as test_conn:
-        pass
-    print("PostgreSQL Database connected successfully!")
-except Exception as exc:
-    print(f"Warning: Primary PostgreSQL connection failed ({exc}). Using SQLite fallback database.")
-    DATABASE_URL = "sqlite:///./edunexus_fallback.db"
-    engine = create_engine(
-        DATABASE_URL,
-        connect_args={"check_same_thread": False},
-    )
+
+DATABASE_URL = _database_url()
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_recycle=300,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "5")),
+    pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "30")),
+)
 
 SessionLocal = sessionmaker(
     autocommit=False,
