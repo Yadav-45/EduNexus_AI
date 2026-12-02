@@ -1,13 +1,24 @@
+import os
 from datetime import datetime, timedelta, timezone
+
 import bcrypt
 from jose import jwt
 
-SECRET_KEY = "edunexus-super-secure-production-secret-key-2081"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours for smooth uninterrupted sessions
+SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+if not SECRET_KEY or len(SECRET_KEY) < 32:
+    raise RuntimeError(
+        "JWT_SECRET_KEY must be configured with at least 32 characters."
+    )
+
+ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES = int(
+    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
+)
 
 
 def hash_password(password: str) -> str:
+    if not password:
+        raise ValueError("Password cannot be empty.")
     pwd_bytes = password.encode("utf-8")[:72]
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
@@ -20,9 +31,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         pwd_bytes = plain_password.encode("utf-8")[:72]
         hash_bytes = hashed_password.encode("utf-8")
         return bcrypt.checkpw(pwd_bytes, hash_bytes)
-    except Exception:
-        # Graceful fallback for plain text or legacy hashes during migration
-        return plain_password == hashed_password
+    except (ValueError, TypeError):
+        return False
 
 
 def create_access_token(data: dict) -> str:
@@ -31,9 +41,4 @@ def create_access_token(data: dict) -> str:
         minutes=ACCESS_TOKEN_EXPIRE_MINUTES
     )
     payload.update({"exp": expire})
-
-    return jwt.encode(
-        payload,
-        SECRET_KEY,
-        algorithm=ALGORITHM,
-    )
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
