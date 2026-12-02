@@ -2,17 +2,16 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import Base, engine, get_db
-from auth.security import hash_password
 
 
 # =========================
 # MODELS
 # =========================
 
-from models.user import User
 from models.student import Student
 from models.parent import Parent
 from models.parent_student import ParentStudent
@@ -159,58 +158,16 @@ except ImportError:
 
 
 # =========================
-# DEFAULT SEED ACCOUNTS & AUTO-PROVISIONING
-# =========================
-
-def ensure_default_seed_accounts():
-    """
-    Ensure all standard portal roles exist with working credentials
-    so the platform works smoothly for review, testing, and production.
-    """
-    db = next(get_db())
-    default_accounts = [
-        ("EduNexus Executive Board", "owner@edunexus.com", "OWNER", "password123"),
-        ("EduNexus Administrator", "admin@edunexus.com", "ADMIN", "password123"),
-        ("Er. Suresh Adhikari", "teacher@edunexus.com", "TEACHER", "password123"),
-        ("Aarav Sharma", "student@edunexus.com", "STUDENT", "password123"),
-        ("Rajesh Sharma", "parent@edunexus.com", "PARENT", "password123"),
-    ]
-    try:
-        for name, email, role, default_pwd in default_accounts:
-            user = db.query(User).filter(User.email == email).first()
-            if user is None:
-                user = User(
-                    full_name=name,
-                    email=email,
-                    password_hash=hash_password(default_pwd),
-                    role=role,
-                    is_active=True,
-                )
-                db.add(user)
-                print(f"Created default {role} account: {email}")
-            else:
-                user.is_active = True
-                user.role = role
-        db.commit()
-    except Exception as exc:
-        db.rollback()
-        print(f"Notice: Account seed verification ({exc})")
-    finally:
-        db.close()
-
-
-# =========================
 # LIFESPAN
 # =========================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    try:
-        Base.metadata.create_all(bind=engine)
-    except Exception as exc:
-        print("Database schema migration notice:", exc)
-
-    ensure_default_seed_accounts()
+    # Fail startup if the configured database is unavailable. Do not silently
+    # serve requests against an empty fallback database.
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    Base.metadata.create_all(bind=engine)
 
     if start_fine_scheduler:
         try:
@@ -378,7 +335,22 @@ def root():
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "healthy",
-        "application": "EduNexus AI",
-    }
+    # Liveness + database readiness: only report healthy when PostgreSQL responds.
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {
+            "status": "healthy",
+            "database": "connected",
+            "application": "EduNexus AI",
+        }
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "unhealthy",
+                "database": "unavailable",
+                "application": "EduNexus AI",
+            },
+        )
